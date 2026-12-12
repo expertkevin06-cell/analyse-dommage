@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Expertise photo véhicule</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#f3f4f6;color:#111}
+header{background:#1e3a8a;color:#fff;padding:16px;text-align:center}
+main{max-width:760px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px #0002}
+button{background:#1e3a8a;color:#fff;border:0;border-radius:8px;padding:12px 18px;font-size:16px;width:100%;margin-top:8px}
+button.sec{background:#e5e7eb;color:#111}
+textarea,input{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:15px;margin-top:6px}
+#previews{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#previews img{width:90px;height:90px;object-fit:cover;border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}
+.grave{color:#b91c1c;font-weight:700}.moyen{color:#c2410c;font-weight:700}.leger{color:#15803d;font-weight:700}
+@media print{header,#form,.noprint{display:none}body{background:#fff}.card{box-shadow:none}}
+</style>
+</head>
+<body>
+<header><h1>Expertise photo véhicule</h1></header>
+<main>
+<div class="card" id="form">
+  <label>Photos du véhicule (jusqu'à 8)</label>
+  <input type="file" id="files" accept="image/*" multiple capture="environment">
+  <div id="previews"></div>
+  <label style="display:block;margin-top:12px">Taux horaire main-d'œuvre (€ TTC)</label>
+  <input type="number" id="taux" value="70" min="20" max="200" step="1">
+  <label style="display:block;margin-top:12px">Infos complémentaires (marque, modèle, circonstances du sinistre)</label>
+  <textarea id="infos" rows="3"></textarea>
+  <button id="go">Lancer l'expertise</button>
+  <p id="status"></p>
+</div>
+<div id="rapport"></div>
+</main>
+<script>
+const files=document.getElementById('files'),prev=document.getElementById('previews'),status=document.getElementById('status');
+let images=[];
+
+function compress(file){
+  return new Promise(res=>{
+    const img=new Image(),fr=new FileReader();
+    fr.onload=e=>{img.src=e.target.result};
+    img.onload=()=>{
+      const max=1280,s=Math.min(1,max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas');c.width=img.width*s;c.height=img.height*s;
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      const url=c.toDataURL('image/jpeg',0.8);
+      res({type:'image/jpeg',data:url.split(',')[1],url});
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+files.onchange=async()=>{
+  images=[];prev.innerHTML='';
+  for(const f of [...files.files].slice(0,8)){
+    const o=await compress(f);images.push(o);
+    const i=document.createElement('img');i.src=o.url;prev.appendChild(i);
+  }
+};
+
+document.getElementById('go').onclick=async()=>{
+  if(!images.length){status.textContent='Ajoutez au moins une photo.';return}
+  status.textContent='Analyse en cours…';
+  try{
+    const r=await fetch('/api/analyse',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({images:images.map(i=>({type:i.type,data:i.data})),infos:document.getElementById('infos').value,taux:Number(document.getElementById('taux').value)||70})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||'Erreur');
+    status.textContent='';render(d);
+  }catch(e){status.textContent='Erreur : '+e.message}
+};
+
+const eur=n=>(Number(n)||0).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+
+function render(d){
+  const v=d.vehicule||{};
+  const taux=Number(document.getElementById('taux').value)||70;
+  const lignes=(d.reparations||[]).map(x=>{
+    const t=(x.heures_main_oeuvre||0)*taux+(x.cout_pieces_eur||0)+(x.cout_peinture_eur||0);
+    return `<tr><td>${x.operation}<br><small>${x.methode}</small></td><td>${x.type}</td><td>${x.heures_main_oeuvre} h</td><td>${eur(x.cout_pieces_eur)}</td><td>${eur(x.cout_peinture_eur)}</td><td>${eur(t)}</td></tr>`;
+  }).join('');
+  const dom=(d.dommages||[]).map(x=>`<tr><td>${x.zone}</td><td>${x.description}</td><td class="${x.gravite}">${x.gravite}</td></tr>`).join('');
+  document.getElementById('rapport').innerHTML=`
+  <div class="card"><h2>Rapport d'expertise</h2>
+    <p>Date : ${new Date().toLocaleDateString('fr-FR')}</p>
+    <p><b>Véhicule :</b> ${v.marque||''} ${v.modele||''} (${v.annee_estimee||'année inconnue'}) ${v.immatriculation_visible?'– '+v.immatriculation_visible:''}</p></div>
+  <div class="card"><h3>Dommages constatés</h3><table><tr><th>Zone</th><th>Description</th><th>Gravité</th></tr>${dom}</table></div>
+  <div class="card"><h3>Méthodologie de remise en état et chiffrage</h3>
+    <table><tr><th>Opération</th><th>Type</th><th>M.O.</th><th>Pièces</th><th>Peinture</th><th>Total</th></tr>${lignes}</table>
+    <h3>Total estimé : ${eur(d.cout_total_estime_eur?.min)} à ${eur(d.cout_total_estime_eur?.max)}</h3>
+    <p>Véhicule économiquement réparable : <b>${d.vehicule_economiquement_reparable?'Oui':'À vérifier (risque VE)'}</b></p></div>
+  <div class="card"><h3>Points de sécurité</h3><p>${d.securite||''}</p>
+    <h3>Réserves</h3><p>${d.reserves||''}</p>
+    <p><small>Estimation indicative réalisée sur photos par IA. Elle ne remplace pas une expertise contradictoire par un expert agréé.</small></p></div>
+  <button class="noprint" onclick="window.print()">Exporter en PDF / Imprimer</button>
+  <button class="noprint sec" onclick="location.reload()">Nouvelle expertise</button>`;
+  window.scrollTo(0,document.getElementById('rapport').offsetTop);
+}
+</script>
+</body>
+</html>
